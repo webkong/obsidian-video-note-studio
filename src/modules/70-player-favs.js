@@ -91,9 +91,7 @@ class VideoPlayerView extends ItemView {
     actionBtn("生成 Canvas", () => this.generateCanvas(), "", "layout-grid");
     // 生成的按钮统一靠左：右侧留给属性/状态（垫一个把剩下的空间吃掉）
     this.actionBar.createDiv({ cls: "vns-actionbar-spacer" });
-    this.episodeSelect = this.actionBar.createEl("select", { cls: "dropdown vns-ctl-parts", attr: { "aria-label": "选择分集" } });
-    this.episodeSelect.hidden = true;
-    this.episodeSelect.addEventListener("change", () => this.load(this.episodeSelect.value).catch((e) => this.plugin.fail(e)));
+
 
     // B站登录按钮仅在未登录时提示；已登录不显示。
     // 放在操作条最右侧（原来绝对定位浮在概要面板右下角，会压住内容）
@@ -101,6 +99,9 @@ class VideoPlayerView extends ItemView {
     this.biliLoginBtn.title = "扫码登录后，播放器使用你的账号清晰度（具体画质取决于视频与账号权限）";
     this.biliLoginBtn.addEventListener("click", () => this.openBiliLogin());
     this._syncBiliLoginBtn();
+    this.episodeSelect = this.actionBar.createEl("select", { cls: "dropdown vns-ctl-parts", attr: { "aria-label": "选择分集" } });
+    this.episodeSelect.hidden = true;
+    this.episodeSelect.addEventListener("change", () => this.load(this.episodeSelect.value).catch((e) => this.plugin.fail(e)));
 
     // ─── 播放器下方空白区：显示当前视频笔记的「概要 / 要点」 ───
     this.summaryPanel = root.createDiv({ cls: "vns-summary" });
@@ -315,6 +316,7 @@ class VideoPlayerView extends ItemView {
 
     // 重置状态
     this.link = null;
+    if (this.episodeSelect) this.episodeSelect.hidden = true;
     this.notePath = null;
     this.lastKnownTime = 0;
 
@@ -377,6 +379,7 @@ class VideoPlayerView extends ItemView {
     const title = abs.split(/[\\/]/).pop().replace(/^app:\/\/local\//i, "");
     const ext = String(title).split(".").pop().toLowerCase();
     this.link = { kind: "file", id: abs, url: abs, title };
+    if (this.episodeSelect) this.episodeSelect.hidden = true;
     this.contentEl.addClass("vns-reader");
     this.contentEl.addClass("vns-reader-doc");
     this.contentEl.style.setProperty("--vns-reader-font", (Number(this.plugin.settings.readerFontSize) || 15) + "px");
@@ -402,6 +405,7 @@ class VideoPlayerView extends ItemView {
     const abs = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
     const title = abs.split(/[\\/]/).pop() || "PDF";
     this.link = { kind: "file", id: abs, url: abs, title };
+    if (this.episodeSelect) this.episodeSelect.hidden = true;
     this.contentEl.addClass("vns-reader");
     this.contentEl.addClass("vns-reader-doc");
     this.urlInput.value = abs;
@@ -1075,6 +1079,7 @@ class VideoPlayerView extends ItemView {
 
   attach(link, startAt) {
     this.link = link;
+    if (this.episodeSelect) this.episodeSelect.hidden = true;
     this.notePath = null;
     this.lastKnownTime = 0;
     this._netdiskToken = (this._netdiskToken || 0) + 1;   // 作废上一次还没回来的网盘取流
@@ -1160,6 +1165,7 @@ class VideoPlayerView extends ItemView {
       }
     }
 
+    if (link.kind === "bilibili") this.refreshEpisodeSelect(link).catch(() => {});
     if (link.kind === "bilibili" && this.plugin.settings.biliNative) {
       this.urlInput.value = link.url;
       this.loadBilibili(link, startAt);
@@ -1307,19 +1313,11 @@ class VideoPlayerView extends ItemView {
 
   /** B站：直链原生播放，失败自动回退 iframe */
   async loadBilibili(link, startAt) {
-    this.refreshEpisodeSelect(link).catch(() => {});
     try {
       const stream = await this.plugin.resolveBiliStream(link);
       if (this.link !== link) return;
       this.biliStream = stream;
       this.setStatus("已解析直链，正在加载…");
-      const pages = await this.plugin.biliPageList(link);
-      if (this.link !== link) return;
-      this.biliParts = pages;
-      const partOpts = {
-        parts: pages, currentPage: link.page,
-        onPickPage: (page) => this.switchBiliPage(page),
-      };
       const extraButtons = [{
         label: "B站原页",
         title: "切到 B站内嵌播放器（可看弹幕、评论）",
@@ -1330,25 +1328,25 @@ class VideoPlayerView extends ItemView {
         if (!pick.videoUrl) throw new Error("DASH 没有可用视频流");
         const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl, pick.videoBackups);
         const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl, pick.audioBackups) : "";
-        this.mountNativePlayer(vUrl, Object.assign({
+        this.mountNativePlayer(vUrl, {
           startAt,
           title: link.title,
           audioSrc: aUrl,
           qualities: stream.qualities,
           currentQn: pick.qn,
           extraButtons,
-        }, partOpts));
+        });
       } else {
         const first = stream.durl[0];
         if (!first || !first.url) throw new Error("没有可用播放地址");
         const dUrl = await this.plugin.mediaProxyUrl(first.url, first.backupUrl || first.backup_url);
-        this.mountNativePlayer(dUrl, Object.assign({
+        this.mountNativePlayer(dUrl, {
           startAt,
           title: link.title,
           qualities: stream.qualities,
           currentQn: stream.current,
           extraButtons,
-        }, partOpts));
+        });
       }
       this.setStatus("就绪");
     } catch (e) {
@@ -1396,11 +1394,6 @@ class VideoPlayerView extends ItemView {
     this.hideQualityMenu();
     const current = this.videoEl ? this.videoEl.currentTime : this.lastKnownTime;
     const wasPlaying = this.videoEl ? !this.videoEl.paused : false;
-    const partOpts = {
-      parts: this.biliParts || [],
-      currentPage: Math.max(1, Number(this.link.page) || 1),
-      onPickPage: (p) => this.switchBiliPage(p),
-    };
     try {
       const stream = await this.plugin.resolveBiliStream(this.link, qn);
       this.biliStream = stream;
@@ -1409,22 +1402,22 @@ class VideoPlayerView extends ItemView {
         if (!pick.videoUrl) throw new Error(`${biliQualityLabel(qn)} 没有可用流`);
         const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl, pick.videoBackups);
         const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl, pick.audioBackups) : "";
-        this.mountNativePlayer(vUrl, Object.assign({
+        this.mountNativePlayer(vUrl, {
           startAt: current,
           title: this.link.title,
           audioSrc: aUrl,
           qualities: stream.qualities,
           currentQn: pick.qn,
           autoplay: wasPlaying,
-        }, partOpts));
+        });
       } else {
-        this.mountNativePlayer(stream.durl[0].url, Object.assign({
+        this.mountNativePlayer(stream.durl[0].url, {
           startAt: current,
           title: this.link.title,
           qualities: stream.qualities,
           currentQn: stream.current,
           autoplay: wasPlaying,
-        }, partOpts));
+        });
       }
       this.setStatus(`已切换到 ${biliQualityLabel(qn)}`);
     } catch (e) {
@@ -1432,47 +1425,18 @@ class VideoPlayerView extends ItemView {
     }
   }
 
-  /**
-   * 切换 B站 分集（分 P / 合集）。
-   * 一集 = 一个 cid + 一个 p 参数：链接、缓存键、面板概要、字幕文件都按集分开。
-   */
   async refreshEpisodeSelect(link) {
     const select = this.episodeSelect;
     if (!select) return;
-    select.hidden = true;
-    const { biliEpisodes } = await this.plugin.fetchMeta(link);
-    if (this.link !== link || !biliEpisodes?.length) return;
-    fillBiliEpisodeSelect(select, biliEpisodes, link);
-    select.hidden = biliEpisodes.length < 2;
-  }
-
-  async switchBiliPage(page) {
-    if (!this.link || this.link.kind !== "bilibili") return;
-    const next = Math.max(1, Math.floor(Number(page) || 1));
-    const cur = Math.max(1, Number(this.link.page) || 1);
-    if (next === cur) return;
-    this.link.page = next;
-    this.link.cid = "";           // cid 按集不同，必须清空后重新解析
-    this.link.partTitle = "";
-    const part = (this.biliParts || []).find((p) => p.page === next);
-    if (part && part.part) this.link.partTitle = part.part;
-    // 地址栏同步成 ?p=n：复制链接、重开播放器都还是这一集
-    try {
-      const u = new URL(this.link.url);
-      if (next > 1) u.searchParams.set("p", String(next));
-      else u.searchParams.delete("p");
-      this.link.url = u.toString();
-      if (this.urlInput) this.urlInput.value = this.link.url;
-    } catch (e) { /* 不是标准 URL 就只改 page */ }
-    this.detachSubtitleTrack();
-    this.setStatus(`切到第 ${next} 集${part && part.part ? `：${part.part}` : ""}…`);
-    await this.loadBilibili(this.link, 0);
-    // 换集后绑定到该集自己的笔记（没有就清空，生成时会新建这一篇）
-    const bound = this.plugin.lookupNote(this.link.url);
-    this.notePath = bound || "";
-    this.updateNoteBtn();
-    this.loadSummaryPanel().catch(() => {});
-    vnsNotice(`已切到第 ${next} 集${part && part.part ? `：${part.part}` : ""}`, 4000);
+    const meta = await this.plugin.fetchMeta(link);
+    let episodes = meta.biliEpisodes || [];
+    if (!episodes.length && this.link === link) {
+      const pages = await this.plugin.biliPageList(link);
+      episodes = pages.map((part) => ({ url: biliVideoUrl(link.id, part.page), label: biliPartLabel(part) }));
+    }
+    if (this.link !== link || !episodes.length) return;
+    fillBiliEpisodeSelect(select, episodes, link);
+    select.hidden = episodes.length < 2;
   }
 
   /** 内嵌 webview 播放：抖音、以及 iframe 常被 X-Frame-Options / 反嵌脚本挡住的普通网页 */
@@ -1991,6 +1955,7 @@ class VideoPlayerView extends ItemView {
 
   mountIframe(src) {
     if (!src) return;
+    if (this.episodeSelect) this.actionBar.appendChild(this.episodeSelect);
     this.iframeEl = this.stage.createEl("iframe", {
       attr: { src, allow: "autoplay; fullscreen; picture-in-picture", allowfullscreen: "true", referrerpolicy: "no-referrer" },
     });
@@ -2031,13 +1996,10 @@ class VideoPlayerView extends ItemView {
     opts = opts || {};
     this.destroyPlayerChrome();
     // 重挂（换直链/换画质/换平台）时清掉上一份播放器 DOM，避免叠层；
-    // 控件引用也要一起清：否则从「B站多 P」切到抖音后，partsSelect / subBtn 还指着已脱离 DOM 的旧元素
     if (this.stage) this.stage.empty();
-    this.partsSelect = null;
     this.subBtn = null;
     this.detachSubtitleTrack();
     if (!this.link || this.link.kind !== "bilibili") {
-      this.biliParts = [];
       if (this.episodeSelect) this.episodeSelect.hidden = true;
     }
 
@@ -2103,27 +2065,13 @@ class VideoPlayerView extends ItemView {
     // 截帧入笔记（图表/公式/画面靠文字记不下来）
     this.frameBtn = mkBtn(row, "vns-ctl-frame", "", "截取当前帧写入笔记", () => this.captureFrame());
     setCtlIcon(this.frameBtn, "camera");
-    const timestamp = mkBtn(row, "vns-ctl-timestamp", "", "打时间戳", () => this.captureTimestamp());
+    const timestamp = mkBtn(row, "vns-ctl-timestamp", "", "打时间戳", () => this.captureTimestamp().catch((e) => this.plugin.fail(e)));
     setCtlIcon(timestamp, "timer");
     // 画质
     if (opts.qualities && opts.qualities.length) {
       this.qualityBtn = mkBtn(row, "vns-ctl-quality", biliQualityLabel(opts.currentQn) || "画质", "切换画质", () => this.showQualityMenu(opts.qualities, opts.currentQn));
     }
-    // 分集（分 P / 合集）：多集时才出现；切换按新 cid 重新解析直链
-    if (opts.parts && opts.parts.length > 1) {
-      const sel = row.createEl("select", { cls: "dropdown vns-ctl-parts" });
-      sel.title = "切换分集（分 P / 合集）";
-      for (const p of opts.parts) {
-        const label = biliPartLabel(p);
-        const opt = sel.createEl("option", { value: String(p.page), text: label });
-        if (p.page === (Math.max(1, Number(opts.currentPage) || 1))) opt.selected = true;
-      }
-      sel.addEventListener("change", () => {
-        const v = Math.max(1, Math.floor(Number(sel.value) || 1));
-        if (typeof opts.onPickPage === "function") opts.onPickPage(v);
-      });
-      this.partsSelect = sel;
-    }
+    if (this.link?.kind === "bilibili" && this.episodeSelect) row.appendChild(this.episodeSelect);
     // 字幕：分集字幕落盘后挂成 <track>；还没有就点一下抓一次
     if (this.link && ["bilibili", "youtube"].includes(this.link.kind)) {
       this.subBtn = mkBtn(row, "vns-ctl-sub", "字幕", "显示 / 隐藏字幕（没有就先抓一次）", () => this.toggleSubtitles());
