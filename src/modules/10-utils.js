@@ -678,7 +678,7 @@ function renderEnvPanel(plugin, host, foldContent) {
       }
       if (row.id === "localocr" && (!row.ok || failed)) {
         mkAct("安装", true, async () => {
-          const n = vnsNotice("正在安装 rapidocr-onnxruntime…（约 1 分钟）", 0);
+        const n = vnsNotice("正在安装本地 OCR（rapidocr）…（约 1–2 分钟）", 0);
           try {
             await plugin.installOcrDeps();
             plugin._localOcrOk = undefined;
@@ -703,7 +703,12 @@ function renderEnvPanel(plugin, host, foldContent) {
   btn.onclick = async () => {
     btn.disabled = true;
     btn.textContent = "检测中…";
+    // 把所有探测缓存都清掉再探：以前只清 _asrDepsCheck，用户自己装完 rapidocr 点「重新检测」
+    // 仍然显示未安装，只能重启 Obsidian。
     plugin._asrDepsCheck = null;
+    plugin._localOcrOk = undefined;
+    plugin._localOcrOkAt = 0;
+    plugin._ytDlpCheck = null;
     try { await rerender(); } finally { btn.disabled = false; btn.textContent = "重新检测"; }
   };
   // 这个面板只在小窗口里用（用户是主动点开的），直接开探；设置页不再内联它
@@ -718,7 +723,7 @@ async function fetchLlmModels(settings) {
   if (settings.llmApiKey) headers.Authorization = `Bearer ${settings.llmApiKey}`;
   let res;
   try {
-    res = await requestUrl({ url: `${base}/models`, method: "GET", headers, throw: false });
+    res = await requestUrlTimeout({ url: `${base}/models`, method: "GET", headers, throw: false }, 15000);
   } catch (e) {
     throw new Error(`请求失败（${(e && e.message) || e}）`);
   }
@@ -735,7 +740,7 @@ async function fetchLlmModels(settings) {
 
 async function pickMagpieModel(base) {
   try {
-    const res = await requestUrl({ url: `${String(base || "").replace(/\/+$/, "")}/models`, method: "GET", throw: false });
+    const res = await requestUrlTimeout({ url: `${String(base || "").replace(/\/+$/, "")}/models`, method: "GET", throw: false }, 8000);
     if (!res || res.status >= 400) return "";
     let body = null;
     try { body = res.json || JSON.parse(res.text || "{}"); } catch (e) { return ""; }
@@ -743,7 +748,7 @@ async function pickMagpieModel(base) {
       .map((m) => (typeof m === "string" ? m : (m && m.id)))
       .filter(Boolean);
     return ids.find((id) => /deepseek-v4\.1-flash$/i.test(id)) || ids.find((id) => /deepseek/i.test(id)) || ids[0] || "";
-  } catch (e) { return ""; }
+  } catch (e) { swallow("magpie 模型列表", e); return ""; }
 }
 
 function addTokenUsage(settings, tag, usage, model) {
