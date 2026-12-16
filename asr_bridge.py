@@ -617,8 +617,8 @@ def main():
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--device", default="auto", help="auto / cuda / mps / cpu")
     ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
-    ap.add_argument("--local-path", default="")
     ap.add_argument("--fast", action="store_true")
+    ap.add_argument("--local-path", default="")
     ap.add_argument("--beam", type=int, default=5)
     args = ap.parse_args()
 

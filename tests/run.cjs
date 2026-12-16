@@ -460,7 +460,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     /async loadLocalPath[\s\S]{0,1500}?this\.attach\(\{ kind: "file",[^}]+localStream: url/.test(srcAll)
     && /this\.mountNativePlayer\(link\.localStream, \{ startAt, title: link\.title \}\)/.test(srcAll));
 
-
   /* ---------------- P. PDF 阅读器（pdf.js，引擎外置） ---------------- */
   ok("[契约·结构] P1 源码里有 pdf.js 占位符与解包方法", /const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";/.test(srcAll) && /async ensurePdfjsFiles\(\)/.test(srcAll));
   ok("[契约·结构] P2 本机静态资源路由 /pdfjs/*", /\/pdfjs\\\//.test(srcAll) && /pdfRel\[1\]/.test(srcAll));
@@ -1531,7 +1530,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     && /const rateKey = "vns-note-rate"/.test(src)
     && /RATES\[\(RATES\.indexOf\(rate\) \+ 1\) % RATES\.length\]/.test(src));
   ok("R37 正文播放器键盘：空格/左右/上下",
-    /ev\.code === "Space"/.test(src)
+    /keys\.onKeyDown\(ev\)/.test(src)
     && /video\.currentTime - 5/.test(src)
     && /video\.currentTime \+ 5/.test(src)
     && /video\.volume \+ 0\.05/.test(src));

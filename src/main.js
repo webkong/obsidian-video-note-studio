@@ -9644,9 +9644,9 @@ class VideoNoteStudio extends Plugin {
       if (hitFile instanceof TFile) {
         vnsNotice(`已有笔记，已打开：${hit}`, 5000);
         try { await this.app.workspace.getLeaf("tab").openFile(hitFile); } catch (e) { /* 打开失败也不影响已有笔记 */ }
-        if (opts.player instanceof VideoPlayerView) {
-          opts.player.bindGeneratedNote(link, hit);
-        }
+          if (opts.player instanceof VideoPlayerView) {
+            opts.player.bindGeneratedNote(link, hit);
+          }
         this.rememberNote(link.url || url, hit);
         return hitFile;
       }
@@ -9817,9 +9817,9 @@ class VideoNoteStudio extends Plugin {
       source: String((opts && opts.noteSource) || "").trim(),
     });
 
-    if (opts.player instanceof VideoPlayerView) {
-      opts.player.bindGeneratedNote(link, path);
-    }
+      if (opts.player instanceof VideoPlayerView) {
+        opts.player.bindGeneratedNote(link, path);
+      }
     if (this.settings.autoCanvas) {
       try {
         await this.ensureNoteCanvas(file, link.url);
@@ -9897,7 +9897,6 @@ class VideoNoteStudio extends Plugin {
       throw new Error("这个视频没有音轨、画面里也没有读到字幕：生成不了笔记。"
         + "想再试一次，用命令面板（Ctrl+P）的「读画面文字」");
     }
-
     if (link.kind === "file") return this.importLink(url, Object.assign({}, base, { noteSource: "本地文件" }));
 
     report({ stage: "找平台字幕" });
@@ -10546,6 +10545,8 @@ const SUBSYS_TOOLS = {
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
   // vnsNotice 必须在注入清单里：visual/asr 是独立模块，拿不到入口作用域的函数
   vnsNotice, asrErrorText, mimeForPath, setCtlIcon, PLAY_CACHE_SOFT, swallow, PICK_PLAY_SRC,
+  playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
+  playerMouseAction, createMouseClickRecognizer, PLAYER_MOUSE_DBL_MS,
 };
 Object.assign(VideoNoteStudio.prototype,
   require("./asr.js")(SUBSYS_TOOLS),
@@ -10588,6 +10589,13 @@ module.exports.__internals = {
   // 分集 / 课程归档纯函数（src/modules/13-*.js）
   biliVideoUrl, biliEpisodes, biliCourse, validCourseFolderName, normalizeCourseEdition,
   formatCourseFolderName, defaultCourseFolderName, transcriptVtt, courseNamingFields,
+  // 播放器快捷键自定义 + 长按倍速（1.9.17）
+  PLAYER_SHORTCUT_ACTIONS, PLAYER_HOLD_DELAY_MS, PLAYER_HOLD_TICK_MS, PLAYER_HOLD_SPEED,
+  playerShortcutCodes, playerShortcutMap, playerShortcutAction, playerShortcutLabel,
+  playerShortcutText, playerShortcutWithCode, holdPlayRate, playerHoldFactor, playerHoldSeekOn, keyCodeOf, keyScopeName, createPlayerKeys,
+  playerShortcutClear, playerMouseBindings, playerMouseAction, playerMouseText, playerMouseWithGesture, playerMouseClear, PLAYER_MOUSE_DBL_MS, createMouseClickRecognizer,
+  // 播放器视图类：行为测试用桩对象调原型上的长按快进 / 快退方法
+  VideoPlayerView,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲
