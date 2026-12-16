@@ -231,7 +231,7 @@ MIT
 | 事实 | 数值 |
 |---|---|
 | 版本 | `1.9.16` |
-| 必需分发文件 | 4050 KB（`main.js` 624 KB + `styles.css` 81 KB + `pdfjs.pack` 3.27 MB） |
+| 必需分发文件 | 4051 KB（`main.js` 625 KB + `styles.css` 81 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.24 MB（另含 `hls.light.min.js`） |
 | 设置项 | 94 个 |
 | 命令面板条目 | 32 条 |

@@ -792,6 +792,12 @@ body {
   text-align: left;
 }
 .vns-ts-time:hover { text-decoration: underline; }
+.vns-ts-list[data-vns-kind="transcript"] .vns-ts-text,
+.vns-ts-list[data-vns-kind="transcript"] .vns-ts-text mark {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
 .vns-ts-text {
   color: var(--text-muted);
   font-size: var(--vns-fs-smaller);

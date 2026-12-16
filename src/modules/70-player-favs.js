@@ -358,6 +358,24 @@ class VideoPlayerView extends ItemView {
         this.transcriptBox.empty();
         this.transcriptList = list;
         this.transcriptHeading = heading;
+        list.addEventListener("copy", (event) => {
+          const selection = list.ownerDocument.getSelection();
+          if (!event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
+          const range = selection.getRangeAt(0);
+          if (!list.contains(range.commonAncestorContainer)) return;
+          // 按行截取选区，保留首尾的部分文字，跳过时间按钮。
+          const lines = [];
+          for (const span of list.querySelectorAll(".vns-ts-text")) {
+            if (!range.intersectsNode(span)) continue;
+            const part = range.cloneRange();
+            if (!span.contains(range.startContainer)) part.setStart(span, 0);
+            if (!span.contains(range.endContainer)) part.setEnd(span, span.childNodes.length);
+            if (!part.collapsed) lines.push(part.toString());
+          }
+          if (!lines.length) return;
+          event.clipboardData.setData("text/plain", lines.join("\n"));
+          event.preventDefault();
+        });
       }
       for (const [t, text2] of rows2) {
         const row = list.createDiv({ cls: "vns-ts-row" });
@@ -403,7 +421,8 @@ class VideoPlayerView extends ItemView {
     this._tsHighlighted?.removeClass("is-current");
     this._tsHighlighted = row;
     row?.addClass("is-current");
-    if (this.followPaused) return;
+    const selection = row?.ownerDocument.getSelection();
+    if (this.followPaused || (selection && !selection.isCollapsed && this.transcriptList.contains(selection.anchorNode))) return;
     const box = this.transcriptPanel.hidden ? this.summaryPanel : this.transcriptBox;
     if (!row) {
       box.scrollTop = 0;
