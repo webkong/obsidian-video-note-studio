@@ -1954,6 +1954,488 @@ itAsync("同一功能同时有键盘与鼠标绑定：分别触发、互不覆�
   assert.strictEqual(internals.playerMouseAction("dblclick", settings) === "fullscreen", false, "fullscreen 鼠标被显式清掉");
 });
 
+/* ---------------- 知识库（1.9.21）：切词 / 切块 / 排序 / 高亮 / 索引同步 ---------------- */
+
+it("kbTokens：中文按二元字组、拉丁数字按词（小写去重保序）", () => {
+  const f = has("kbTokens");
+  eq(f("如何在 Codex 里做上下文压缩？"), ["如何", "何在", "codex", "里做", "做上", "上下", "下文", "文压", "压缩"]);
+  eq(f(""), []);
+  eq(f("AI"), ["ai"]);
+  eq(f("猫"), ["猫"]);
+  eq(f("a"), []);
+  eq(f("上下文 上下文"), ["上下", "下文"]);
+});
+
+it("kbChunkMarkdown：去 frontmatter、标题路径、长段落按长度切、短段合并", () => {
+  const f = has("kbChunkMarkdown");
+  const md = "---\ntitle: t\n---\n# 总标题\n\n## 要点\n\n- 一\n- 二\n\n## 概念\n\n- **A**：说明\n";
+  eq(f(md), [
+    { heading: "总标题 / 要点", text: "- 一\n- 二" },
+    { heading: "总标题 / 概念", text: "- **A**：说明" },
+  ]);
+  const long = "甲".repeat(1000);
+  const parts = f("## 长\n" + long, { maxChars: 300 });
+  assert.ok(parts.length >= 4 && parts.every((p) => p.text.length <= 300 && p.heading === "长"));
+  assert.strictEqual(parts.map((p) => p.text).join(""), long);
+  eq(f(""), []);
+  // 同名子标题层级保留在路径里
+  eq(f("## A\n\n### B\n\ntext"), [{ heading: "A / B", text: "text" }]);
+});
+
+it("kbChunkTranscript：按长度聚合、保留首行时间戳、脏数据跳过", () => {
+  const f = has("kbChunkTranscript");
+  const out = f([[0, "一二三四五"], [3.2, "六七"], [9, "八九十"], [15, "十一十二"]], { maxChars: 80 });
+  eq(out, [{ ts: 0, heading: "", text: "一二三四五 六七 八九十 十一十二" }]);
+  const big = Array.from({ length: 12 }, (_, i) => [i * 5, "字".repeat(20)]);
+  const paged = f(big, { maxChars: 80 });
+  assert.strictEqual(paged.length, 4);
+  eq(paged.map((p) => p.ts), [0, 15, 30, 45]);
+  assert.ok(paged.every((p) => p.text.length <= 80 && p.heading === ""));
+  eq(f([[0, ""], [NaN, "x"], [2, "有效"]]), [{ ts: 2, heading: "", text: "有效" }]);
+  eq(f(null), []);
+});
+
+it("kbRankChunks：词频/长度归一排序、整词全中加分、返回带高亮摘要", () => {
+  const f = has("kbRankChunks");
+  const chunks = [
+    { id: "a", title: "长任务架构", heading: "要点", text: "上下文压缩让会话继续。", ts: null, path: "a.md", kind: "note" },
+    { id: "b", title: "别的视频", heading: "", text: "上下文压缩 上下文压缩 上下文压缩", ts: 12, path: "b.md", kind: "transcript" },
+    { id: "c", title: "无关", heading: "", text: "完全无关的内容", ts: null, path: "c.md", kind: "note" },
+  ];
+  const r = f(chunks, "上下文压缩", { limit: 5 });
+  assert.strictEqual(r.length, 2);
+  assert.strictEqual(r[0].id, "b");
+  assert.strictEqual(r[0].snippet.text, "上下文压缩 上下文压缩 上下文压缩");
+  eq(r[0].snippet.marks, [[0, 5], [6, 11], [12, 17]]);
+  assert.strictEqual(r[1].id, "a");
+  // 标题命中加权：标题里出现全部词、正文很短不如它
+  const r2 = f([
+    { id: "body", title: "x", heading: "", text: "黄金 价格 走势" },
+    { id: "title", title: "黄金 价格 走势 分析", heading: "", text: "abc" },
+  ], "黄金价格走势", { limit: 2 });
+  assert.strictEqual(r2[0].id, "title");
+  eq(f(chunks, "", {}), []);
+  eq(f(chunks, "不存在的词", {}), []);
+  eq(f([], "x", {}), []);
+  // 只出现部分词也能召回（不会要求全中）
+  const r3 = f(chunks, "会话继续", { limit: 5 });
+  assert.strictEqual(r3.length, 1);
+  assert.strictEqual(r3[0].id, "a");
+});
+
+it("kbSnippet / kbFindMarks：长文本截取以命中词为中心、合并重叠高亮", () => {
+  const snip = has("kbSnippet");
+  const text = "开头".repeat(80) + "关键约定" + "结尾".repeat(80);
+  const r = snip(text, ["关键约定"], 60);
+  assert.ok(r.text.includes("关键约定"));
+  assert.ok(r.text.startsWith("…") && r.text.endsWith("…"));
+  assert.strictEqual(r.marks.length, 1);
+  assert.strictEqual(r.text.slice(r.marks[0][0], r.marks[0][1]), "关键约定");
+  eq(snip("", ["x"]), { text: "", marks: [] });
+  eq(has("kbFindMarks")("abcdef", ["abc", "bcd", "ef"]), [[0, 6]]);
+  eq(has("kbFindMarks")("hello", ["zz"]), []);
+});
+
+it("kbFlattenIndex / kbIndexStats / kbPlatformLabel / kbShortPath / kbFormatStamp", () => {
+  const idx = { v: 1, built: 123, docs: {
+    "n:a.md": { kind: "note", title: "A", path: "视频/a.md", url: "u", platform: "抖音", author: "作者", chunks: [{ heading: "要点", text: "内容一" }] },
+    "t:k": { kind: "transcript", title: "K", path: "", url: "u", platform: "抖音", author: "", chunks: [{ ts: 12, heading: "", text: "内容二" }] },
+  } };
+  const flat = has("kbFlattenIndex")(idx);
+  assert.strictEqual(flat.length, 2);
+  assert.strictEqual(flat[0].id, "n:a.md#0");
+  assert.strictEqual(flat[0].ts, null);
+  assert.strictEqual(flat[1].id, "t:k#0");
+  assert.strictEqual(flat[1].ts, 12);
+  assert.strictEqual(flat[1].kind, "transcript");
+  eq(has("kbIndexStats")(idx), { notes: 1, transcripts: 1, chunks: 2, built: 123 });
+  eq(has("kbIndexStats")(null), { notes: 0, transcripts: 0, chunks: 0, built: 0 });
+  assert.strictEqual(has("kbPlatformLabel")("bilibili"), "B站");
+  assert.strictEqual(has("kbPlatformLabel")("douyin"), "抖音");
+  assert.strictEqual(has("kbPlatformLabel")(""), "");
+  assert.strictEqual(has("kbShortPath")("a/b/c.md"), "b/c.md");
+  assert.strictEqual(has("kbShortPath")("a.md"), "a.md");
+  assert.strictEqual(has("kbShortPath")(""), "");
+  assert.ok(/^\d\d-\d\d \d\d:\d\d$/.test(has("kbFormatStamp")(Date.now())));
+  assert.strictEqual(has("kbFormatStamp")(0), "");
+});
+
+/** 假 Obsidian 环境：最小 vault / metadataCache / adapter（只覆盖 kbSyncIndex 用到的接口） */
+function fakeKbEnv(opts = {}) {
+  const store = Object.assign({}, opts.adapter || {});
+  const fileObjs = (opts.files || []).map((f) => ({
+    path: f.path,
+    basename: f.basename || String(f.path).split("/").pop().replace(/\.md$/, ""),
+    extension: "md",
+    stat: { mtime: f.mtime || 1000, size: f.size || String(f.content || "").length },
+    _content: String(f.content || ""),
+    _fm: f.fm || null,
+  }));
+  const adapter = {
+    exists: async (p) => Object.prototype.hasOwnProperty.call(store, p) || p === ".vns",
+    mkdir: async (p) => { if (!Object.prototype.hasOwnProperty.call(store, p)) store[p] = ""; },
+    read: async (p) => { if (!Object.prototype.hasOwnProperty.call(store, p)) throw new Error("missing " + p); return store[p]; },
+    write: async (p, s) => { store[p] = String(s); },
+    list: async (dir) => ({ files: Object.keys(store).filter((p) => p.startsWith(dir + "/")).sort(), folders: [] }),
+    stat: async (p) => (opts.stats && opts.stats[p]) || null,
+  };
+  return {
+    store, fileObjs, adapter,
+    app: { vault: { getMarkdownFiles: () => fileObjs.slice(), cachedRead: async (f) => f._content, read: async (f) => f._content, adapter }, metadataCache: { getFileCache: (f) => ({ frontmatter: f._fm }) }, workspace: {} },
+  };
+}
+
+itAsync("kbSyncIndex：首次建索引只收视频笔记；无改动不重读；修改只重建改动的；force 全量", async () => {
+  const inst = makeInstance();
+  const env = fakeKbEnv({ files: [
+    { path: "视频/A.md", mtime: 10, size: 3, fm: { source: "https://www.douyin.com/video/111", author: "作者甲" }, content: "---\nsource: x\n---\n## 要点\n\n- 上下文压缩很重要\n" },
+    { path: "普通笔记.md", mtime: 10, size: 2, fm: null, content: "普通笔记不应进索引" },
+  ] });
+  inst.app = env.app;
+  inst.settings = Object.assign({}, inst.settings);
+  const s1 = await inst.kbSyncIndex({});
+  assert.strictEqual(s1.notes, 1);
+  assert.strictEqual(s1.rebuilt, 1);
+  assert.ok(env.store[".vns/kb-index.json"], "索引文件已写入");
+  const saved1 = JSON.parse(env.store[".vns/kb-index.json"]);
+  assert.strictEqual(saved1.docs["n:视频/A.md"].title, "A");
+  assert.strictEqual(saved1.docs["n:视频/A.md"].author, "作者甲");
+  assert.strictEqual(saved1.docs["n:视频/A.md"].platform, "抖音");
+  assert.ok(!saved1.docs["n:普通笔记.md"]);
+  const s2 = await inst.kbSyncIndex({});
+  assert.strictEqual(s2.rebuilt, 0);
+  env.fileObjs[0]._content = "## 要点\n\n- 新的内容：Goal 模式跨轮次\n";
+  env.fileObjs[0].stat = { mtime: 20, size: 30 };
+  const s3 = await inst.kbSyncIndex({});
+  assert.strictEqual(s3.rebuilt, 1);
+  const r = await inst.kbSearch("Goal 模式", { noSync: true });
+  assert.ok(r.results.length >= 1);
+  assert.strictEqual(r.results[0].path, "视频/A.md");
+  assert.ok(r.results[0].snippet.marks.length >= 1);
+  // 笔记不再符合条件（frontmatter 被去掉）→ 从索引移除
+  env.fileObjs[0]._fm = null;
+  env.fileObjs[0].stat = { mtime: 30, size: 30 };
+  const s4 = await inst.kbSyncIndex({});
+  assert.strictEqual(s4.notes, 0);
+  assert.strictEqual(s4.removed, 1);
+  const s5 = await inst.kbSyncIndex({ force: true });
+  assert.strictEqual(s5.notes, 0);
+});
+
+itAsync("kbSyncIndex：面板逐字稿进索引、按 source 关联笔记、带时间戳；删除面板后同步移除", async () => {
+  const inst = makeInstance();
+  const panel = {
+    url: "https://www.douyin.com/video/111", updated: 777, title: "面板标题", overview: "这是概要",
+    transcript: [[0, "开场白" + "甲".repeat(600)], [12, "第二个段落提到 关键约定"], [30, "收尾"]],
+  };
+  const env = fakeKbEnv({
+    files: [{ path: "视频/A.md", mtime: 10, size: 3, fm: { source: "https://www.douyin.com/video/111", author: "作者甲" }, content: "---\nsource: x\n---\n## 要点\n\n- 上下文压缩很重要\n" }],
+    adapter: { ".vns/panels/111.json": JSON.stringify(panel) },
+  });
+  inst.app = env.app;
+  inst.settings = Object.assign({}, inst.settings);
+  const s1 = await inst.kbSyncIndex({});
+  assert.strictEqual(s1.transcripts, 1);
+  const saved = JSON.parse(env.store[".vns/kb-index.json"]);
+  const tdoc = saved.docs["t:111"];
+  assert.ok(tdoc);
+  assert.strictEqual(tdoc.kind, "transcript");
+  assert.strictEqual(tdoc.path, "视频/A.md");
+  assert.strictEqual(tdoc.author, "作者甲");
+  assert.strictEqual(tdoc.title, "面板标题");
+  assert.strictEqual(tdoc.platform, "抖音");
+  assert.strictEqual(tdoc.chunks.filter((c) => c.heading === "概要").length, 1);
+  const r = await inst.kbSearch("关键约定", { noSync: true });
+  const tr = r.results.find((x) => x.kind === "transcript");
+  assert.ok(tr, "应命中逐字稿片段");
+  assert.strictEqual(tr.ts, 12);
+  assert.strictEqual(tr.url, "https://www.douyin.com/video/111");
+  const r2 = await inst.kbSearch("概要", { noSync: true });
+  assert.ok(r2.results.some((x) => x.kind === "transcript" && x.heading === "概要"));
+  delete env.store[".vns/panels/111.json"];
+  const s2 = await inst.kbSyncIndex({});
+  assert.strictEqual(s2.transcripts, 0);
+  assert.strictEqual(s2.removed, 1);
+});
+
+/* ---------------- 知识库二期 / 概念词条 / 批量队列 / 目录监听（1.9.22） ---------------- */
+
+it("kbCosine / kbSemanticRank / kbHybridMerge：语义相似度、过滤低相关、BM25+向量融合", () => {
+  const { kbCosine, kbSemanticRank, kbHybridMerge, kbTextHash, kbVecEncode, kbVecDecode } = internals;
+  assert.ok(Math.abs(kbCosine([1, 0, 0], [1, 0, 0]) - 1) < 1e-9);
+  assert.ok(Math.abs(kbCosine([1, 0], [0, 1])) < 1e-9);
+  eq(kbCosine([1], [1, 2]), 0);
+  eq(kbCosine(null, [1]), 0);
+  eq(kbCosine([0, 0], [1, 1]), 0);
+  assert.strictEqual(kbTextHash("abc"), kbTextHash("abc"));
+  assert.notStrictEqual(kbTextHash("abc"), kbTextHash("abd"));
+  eq(kbVecDecode(kbVecEncode([0.5, -0.25])), [0.5, -0.25]);
+  const media = [
+    { id: "a", text: "上下文压缩", title: "", heading: "" },
+    { id: "b", text: "别的", title: "", heading: "" },
+    { id: "c", text: "负相关", title: "", heading: "" },
+  ];
+  const vectors = { a: [1, 0], b: [0.1, 0.9], c: [-1, 0] };
+  const sem = kbSemanticRank(media, vectors, [1, 0], { limit: 5 });
+  eq(sem.map((x) => x.id), ["a", "b", "c"]);
+  assert.ok(sem[0].cos > sem[1].cos);
+  // 无向量的片段不进语义排序
+  eq(kbSemanticRank(media, { a: [1, 0] }, [1, 0], { limit: 5 }).map((x) => x.id), ["a"]);
+  const bm25 = [{ id: "a", text: "上下文压缩", score: 10 }, { id: "d", text: "关键词命中但无向量", score: 5 }];
+  const hybrid = kbHybridMerge(bm25, sem, { limit: 5, terms: ["压缩"] });
+  assert.strictEqual(hybrid[0].id, "a");
+  assert.ok(hybrid.some((x) => x.id === "b"), "纯语义命中要保留");
+  assert.ok(!hybrid.some((x) => x.id === "c"), "负余弦不进混合结果");
+  assert.ok(hybrid.some((x) => x.id === "d"));
+  assert.ok(hybrid[0].hybrid.bm25 === 1 && hybrid[0].hybrid.sem === 1);
+  assert.ok(hybrid[0].snippet.marks.length >= 1);
+  const only = kbHybridMerge(bm25, [], { limit: 5 });
+  eq(only.map((x) => x.id), ["a", "d"]);
+  eq(only[0].score, 0.55);
+  eq(only[1].score, 0.275);
+  eq(kbHybridMerge([], [{ id: "x", text: "t", cos: 0.05 }], { limit: 5 }), []);
+  eq(kbHybridMerge([], [], {}), []);
+});
+
+itAsync("kbSyncIndex：kbIncludeAll 打开后普通笔记也进索引（media=false），关掉后移除", async () => {
+  const inst = makeInstance();
+  const env = fakeKbEnv({ files: [
+    { path: "视频/A.md", mtime: 10, size: 3, fm: { source: "https://www.douyin.com/video/111" }, content: "## 要点\n\n- 上下文压缩\n" },
+    { path: "普通/B.md", mtime: 10, size: 3, fm: null, content: "## 要点\n\n- 普通笔记内容：烘焙配方\n" },
+  ] });
+  inst.app = env.app;
+  inst.settings = Object.assign({}, inst.settings, { kbIncludeAll: true });
+  const s1 = await inst.kbSyncIndex({});
+  assert.strictEqual(s1.notes, 2);
+  const saved = JSON.parse(env.store[".vns/kb-index.json"]);
+  assert.strictEqual(saved.docs["n:普通/B.md"].media, false);
+  assert.strictEqual(saved.docs["n:视频/A.md"].media, true);
+  const flat = internals.kbFlattenIndex(saved);
+  assert.strictEqual(flat.find((c) => c.path === "普通/B.md").media, false);
+  assert.strictEqual(flat.find((c) => c.path === "视频/A.md").media, true);
+  inst.settings.kbIncludeAll = false;
+  const s2 = await inst.kbSyncIndex({});
+  assert.strictEqual(s2.notes, 1);
+  assert.strictEqual(s2.removed, 1);
+  const saved2 = JSON.parse(env.store[".vns/kb-index.json"]);
+  assert.ok(!saved2.docs["n:普通/B.md"]);
+});
+
+itAsync("kbSearch 语义检索：/embeddings 可用时混合排序并缓存向量；接口不支持时退回关键词并标 semantic.ok=false", async () => {
+  const calls = [];
+  const mocked = loadPlugin({ requestUrl: async (opts) => {
+    const body = JSON.parse(opts.body || "{}");
+    calls.push({ url: opts.url, body });
+    const inputs = body.input || [];
+    const data = inputs.map((t, i) => ({ index: i, embedding: /压缩|上下文/.test(String(t)) ? [1, 0] : [0, 1] }));
+    return { status: 200, text: JSON.stringify({ data }), json: { data } };
+  } });
+  const inst = mocked.makeInstance();
+  const env = fakeKbEnv({ files: [
+    { path: "视频/A.md", fm: { source: "https://www.douyin.com/video/111" }, content: "## 要点\n\n- 上下文压缩很重要\n" },
+    { path: "视频/B.md", fm: { source: "https://www.douyin.com/video/222" }, content: "## 要点\n\n- 烘焙与蛋糕配方\n" },
+  ] });
+  inst.app = env.app;
+  inst.settings = Object.assign({}, inst.settings, {
+    kbSemantic: true, magpieEnabled: false, llmBaseUrl: "http://127.0.0.1:1/v1", llmApiKey: "k", noteModel: "embed-model",
+  });
+  const r = await inst.kbSearch("压缩", { limit: 5 });
+  assert.ok(r.semantic && r.semantic.ok === true, JSON.stringify(r.semantic));
+  assert.strictEqual(r.results[0].path, "视频/A.md");
+  assert.ok(r.results[0].hybrid, "混合结果带 hybrid 分数");
+  assert.ok(calls.some((c) => c.url === "http://127.0.0.1:1/v1/embeddings"));
+  assert.strictEqual(calls[0].body.model, "embed-model");
+  assert.ok(env.store[".vns/kb-vectors.json"], "向量文件已保存");
+  const n1 = calls.length;
+  const r2 = await inst.kbSearch("压缩", { limit: 5, noSync: true });
+  assert.strictEqual(calls.length, n1 + 1, "片段向量已缓存，只再请求 1 次查询");
+  assert.ok(r2.semantic && r2.semantic.ok);
+  assert.ok(r2.results.length >= 1);
+  // 接口 404：退回关键词检索
+  const bad = loadPlugin({ requestUrl: async () => ({ status: 404, text: "not found", json: { error: "not found" } }) });
+  const inst2 = bad.makeInstance();
+  const env2 = fakeKbEnv({ files: [{ path: "视频/A.md", fm: { source: "https://x" }, content: "## 要点\n\n- 上下文压缩\n" }] });
+  inst2.app = env2.app;
+  inst2.settings = Object.assign({}, inst2.settings, { kbSemantic: true, llmBaseUrl: "http://127.0.0.1:1/v1", noteModel: "m" });
+  const r3 = await inst2.kbSearch("上下文", { limit: 5 });
+  assert.strictEqual(r3.semantic.ok, false);
+  assert.ok(/404/.test(r3.semantic.error), r3.semantic.error);
+  assert.ok(r3.results.length >= 1, "仍然返回关键词结果");
+});
+
+it("extractConcepts：抽「关键概念 / 概念」小节里的 **术语**：解释，去重保序", () => {
+  const f = has("extractConcepts");
+  const md = "---\ntitle: t\n---\n## 要点\n\n- 概念不是这里\n\n## 关键概念\n\n- **Codex**：编程代理\n- **上下文压缩**：把历史替换\n- 普通术语：没有星号也行\n- **Codex**：重复的丢掉\n\n## 金句\n\n> x\n";
+  eq(f(md), [
+    { term: "Codex", desc: "编程代理" },
+    { term: "上下文压缩", desc: "把历史替换" },
+    { term: "普通术语", desc: "没有星号也行" },
+  ]);
+  eq(f("## 概念\n- **A**：a"), [{ term: "A", desc: "a" }]);
+  eq(f("无小节"), []);
+  eq(f("## 关键概念\n无条目"), []);
+});
+
+it("conceptNormKey / conceptSafeName / conceptNoteMarkdown / conceptIndexMarkdown", () => {
+  assert.strictEqual(has("conceptNormKey")(" **A   b** "), "a b");
+  assert.strictEqual(has("conceptSafeName")("A/B:C*?"), "A-B-C");
+  assert.strictEqual(has("conceptSafeName")(""), "未命名概念");
+  assert.strictEqual(has("conceptSafeName")("x".repeat(80)).length, 60);
+  const md = has("conceptNoteMarkdown")("上下文压缩", [
+    { path: "视频/b.md", title: "B视频", desc: " 说明 B " },
+    { path: "视频/a.md", title: "A视频", desc: "说明 A" },
+  ]);
+  assert.ok(md.includes("# 上下文压缩"));
+  assert.ok(md.includes("汇总自 2 篇视频笔记"));
+  const i1 = md.indexOf("[[视频/a|A视频]]：说明 A");
+  const i2 = md.indexOf("[[视频/b|B视频]]：说明 B");
+  assert.ok(i1 > 0 && i2 > i1, "按标题排序");
+  const idx = has("conceptIndexMarkdown")([
+    { term: "B", path: "_meta/概念/B.md", count: 1 },
+    { term: "A", path: "_meta/概念/A.md", count: 3 },
+  ], { notes: 5 });
+  assert.ok(idx.includes("共 2 个概念，来自 5 篇视频笔记"));
+  assert.ok(idx.indexOf("[[_meta/概念/A|A]]（3）") < idx.indexOf("[[_meta/概念/B|B]]（1）"));
+  assert.ok(has("conceptIndexMarkdown")([], {}).includes("# 概念索引"));
+});
+
+it("queueKey / queueDelayMs / queueNormalizeState / queueStats / queueResumable / queueRetryable", () => {
+  assert.strictEqual(has("queueKey")("douyin", 123), "douyin:123");
+  assert.strictEqual(has("queueKey")("bili", "BV1"), "bili:BV1");
+  assert.strictEqual(has("queueKey")("x", "a"), "douyin:a");
+  assert.strictEqual(has("queueDelayMs")(2), 2000);
+  assert.strictEqual(has("queueDelayMs")(0), 0);
+  assert.strictEqual(has("queueDelayMs")("abc"), 2000);
+  assert.strictEqual(has("queueDelayMs")(999), 60000);
+  assert.strictEqual(has("queueDelayMs")(-1), 0);
+  const st = has("queueNormalizeState")({ mode: "heavy", items: [
+    { key: "douyin:1", platform: "douyin", id: "1", title: "a", item: { id: "1" }, state: "done", path: "p.md" },
+    { key: "bili:BV1", platform: "bili", id: "BV1", title: "b", item: { bvid: "BV1" }, state: "error", msg: "boom" },
+    { key: "douyin:2", platform: "douyin", id: "2", title: "c", item: { id: "2" }, state: "running" },
+    { key: "douyin:3", platform: "douyin", item: null },
+    { key: "douyin:4", platform: "weird", id: "4", item: { id: "4" }, state: "weird" },
+  ] });
+  assert.strictEqual(st.mode, "heavy");
+  eq(st.items.map((x) => x.key), ["douyin:1", "bili:BV1", "douyin:2", "douyin:4"]);
+  assert.strictEqual(st.items[3].platform, "douyin");
+  assert.strictEqual(st.items[3].state, "pending");
+  eq(has("queueStats")(st.items), { total: 4, pending: 2, done: 1, error: 1, running: 1 });
+  eq(has("queueResumable")(st.items).map((x) => x.key), ["douyin:2", "douyin:4"]);
+  eq(has("queueRetryable")(st.items).map((x) => x.key), ["bili:BV1"]);
+  eq(has("queueNormalizeState")(null).items, []);
+});
+
+itAsync("queueStart：串行执行 + 状态落盘；暂停后待续；queueResume 跳过已完成与失败；retryErrors 重跑失败", async () => {
+  const inst = makeInstance();
+  const env = fakeKbEnv({ adapter: {} });
+  inst.app = env.app;
+  inst.settings = Object.assign({}, inst.settings, { queueDelaySec: 0 });
+  const calls = [];
+  inst.importFavItem = async (item, mode, opts) => {
+    calls.push(["douyin", item.id, mode, opts && opts.subFolder]);
+    if (item.id === "2") inst.queuePause();
+    return { path: `长/notes/${item.id}.md` };
+  };
+  inst.biliFavNote = async (item, folder) => { calls.push(["bili", item.bvid, folder]); return { path: `B站/${item.bvid}.md` }; };
+  inst.jobStart = () => ({}); inst.jobUpdate = () => {}; inst.jobLog = () => {}; inst.jobEnd = () => {};
+  inst.openConsole = async () => {};
+  inst.setStatusBar = () => {};
+  inst.recordFavFailure = () => {};
+  const items = [
+    { key: "douyin:1", platform: "douyin", id: "1", title: "一", folder: "夹1", item: { id: "1" } },
+    { key: "douyin:2", platform: "douyin", id: "2", title: "二", folder: "夹1", item: { id: "2" } },
+    { key: "bili:BV1", platform: "bili", id: "BV1", title: "三", folder: "B夹", item: { bvid: "BV1" } },
+  ];
+  const r1 = await inst.queueStart(items, "heavy", {});
+  assert.strictEqual(r1.ok, true);
+  assert.strictEqual(r1.paused, true);
+  eq(calls, [["douyin", "1", "heavy", "夹1"], ["douyin", "2", "heavy", "夹1"]]);
+  const saved = JSON.parse(env.store[".vns/batch-queue.json"]);
+  eq(has("queueStats")(saved.items), { total: 3, pending: 1, done: 2, error: 0, running: 0 });
+  inst.biliFavNote = async () => { throw new Error("没网"); };
+  const r2 = await inst.queueResume({});
+  assert.strictEqual(r2.done, 0);
+  assert.strictEqual(r2.failed, 1);
+  const saved2 = JSON.parse(env.store[".vns/batch-queue.json"]);
+  eq(has("queueStats")(saved2.items), { total: 3, pending: 0, done: 2, error: 1, running: 0 });
+  inst.biliFavNote = async (item, folder) => { calls.push(["bili-retry", item.bvid, folder]); return { path: "B站/BV1.md" }; };
+  const r3 = await inst.queueResume({ retryErrors: true });
+  assert.strictEqual(r3.done, 1);
+  assert.strictEqual(r3.failed, 0);
+  const saved3 = JSON.parse(env.store[".vns/batch-queue.json"]);
+  eq(has("queueStats")(saved3.items), { total: 3, pending: 0, done: 3, error: 0, running: 0 });
+  assert.ok(calls.some((c) => c[0] === "bili-retry" && c[2] === "B夹"));
+  const r4 = await inst.queueResume({});
+  assert.strictEqual(r4.ok, false);
+  assert.strictEqual(r4.empty, true);
+});
+
+it("watchMediaName / watchFileSig / watchPickNew：后缀 / 指纹 / 已记录 / 小文件过滤", () => {
+  assert.strictEqual(has("watchMediaName")("a.MP4"), true);
+  assert.strictEqual(has("watchMediaName")("a.m4a"), true);
+  assert.strictEqual(has("watchMediaName")("a.txt"), false);
+  assert.strictEqual(has("watchFileSig")(1234.9, 2048), "1234:2048");
+  const entries = [
+    { path: "D:/w/a.mp4", name: "a.mp4", mtimeMs: 100, size: 2048 },
+    { path: "D:/w/b.mp3", name: "b.mp3", mtimeMs: 100, size: 2048 },
+    { path: "D:/w/c.mp4", name: "c.mp4", mtimeMs: 100, size: 10 },
+    { path: "D:/w/d.txt", name: "d.txt", mtimeMs: 100, size: 2048 },
+    { path: "D:/w/e.mkv", name: "e.mkv", mtimeMs: 101, size: 2048 },
+  ];
+  eq(has("watchPickNew")(entries, { "D:/w/a.mp4": { sig: "100:2048" } }, {}).map((x) => x.name), ["b.mp3", "e.mkv"]);
+  eq(has("watchPickNew")(entries, { "D:/w/a.mp4": { sig: "99:2048" } }, {}).map((x) => x.name), ["a.mp4", "b.mp3", "e.mkv"]);
+  eq(has("watchPickNew")([], {}, {}), []);
+});
+
+itAsync("watchScanOnce：只挑新媒体文件（跳过小文件/非媒体/已记录同指纹），成功→done、失败→failed，状态落盘", async () => {
+  const os = require("os");
+  const fs = require("fs");
+  const path = require("path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vns-watch-"));
+  try {
+    fs.writeFileSync(path.join(dir, "a.mp4"), Buffer.alloc(2048, 1));
+    fs.writeFileSync(path.join(dir, "b.mp3"), Buffer.alloc(2048, 2));
+    fs.writeFileSync(path.join(dir, "tiny.mp4"), Buffer.alloc(10, 3));
+    fs.writeFileSync(path.join(dir, "notes.txt"), "x".repeat(2048));
+    const inst = makeInstance();
+    const env = fakeKbEnv({});
+    inst.app = env.app;
+    inst.settings = Object.assign({}, inst.settings, { watchFolder: dir, inboxFolder: "Clippings" });
+    const calls = [];
+    inst.localTranscript = async (link) => {
+      calls.push(["asr", path.basename(link.localPath)]);
+      if (path.basename(link.localPath) === "b.mp3") throw new Error("没音轨");
+      return [[0, "你好世界"]];
+    };
+    inst.importLink = async (url, opts) => {
+      calls.push(["import", path.basename(url), opts.noteSource, opts.titleOverride, opts.folder, opts.transcript.length]);
+      return { path: "Clippings/" + opts.titleOverride + ".md" };
+    };
+    const r1 = await inst.watchScanOnce({});
+    assert.strictEqual(r1.ok, true);
+    assert.strictEqual(r1.picked, 2);
+    assert.strictEqual(r1.done, 1);
+    assert.strictEqual(r1.failed, 1);
+    assert.ok(calls.some((c) => c[0] === "asr" && c[1] === "a.mp4"));
+    assert.ok(calls.some((c) => c[0] === "import" && c[1] === "a.mp4" && c[2] === "本地转录" && c[3] === "a" && c[4] === "Clippings" && c[5] === 1));
+    const st = JSON.parse(env.store[".vns/watch-state.json"]);
+    const aKey = Object.keys(st.files).find((k) => k.endsWith("a.mp4"));
+    const bKey = Object.keys(st.files).find((k) => k.endsWith("b.mp3"));
+    assert.ok(aKey && bKey);
+    assert.strictEqual(st.files[aKey].state, "done");
+    assert.strictEqual(st.files[aKey].path, "Clippings/a.md");
+    assert.strictEqual(st.files[bKey].state, "failed");
+    assert.ok(/没音轨/.test(st.files[bKey].err));
+    const r2 = await inst.watchScanOnce({});
+    assert.strictEqual(r2.picked, 0);
+    assert.strictEqual(r2.done, 0);
+    const r3 = await inst.watchScanOnce({ dryRun: true });
+    assert.strictEqual(r3.picked, 0);
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {
@@ -1973,6 +2455,27 @@ it("panelPruneCount：不超过上限不删，超了按 mtime 最旧删到 200",
   assert.strictEqual(f(300, 240, 200), 100);
   assert.strictEqual(f(300, 10, 5), 295, "上限/保留数可传参");
   assert.strictEqual(f("abc"), 0, "脏数据当成 0");
+});
+
+it("ytDlpPythonCandidates：Windows 找 Scripts\\yt-dlp.exe，macOS/Linux 找 bin 与 Homebrew（1.9.20）", () => {
+  const f = has("ytDlpPythonCandidates");
+  eq(f("C:\\P\\python.exe", true, ""), [
+    "C:\\P\\yt-dlp.exe",
+    "C:\\P\\Scripts\\yt-dlp.exe",
+    "C:\\P\\..\\Scripts\\yt-dlp.exe",
+  ]);
+  const mac = f("/opt/homebrew/bin/python3", false, "/Users/me/");
+  assert.ok(mac.includes("/opt/homebrew/bin/yt-dlp"));
+  assert.ok(mac.includes("/usr/local/bin/yt-dlp"));
+  assert.ok(mac.includes("/Users/me/.local/bin/yt-dlp"));
+  assert.ok(!mac.some((p) => p.includes("Scripts")), "macOS 不该找 Scripts");
+  const venv = f("/Users/me/venv/bin/python3", false, "/Users/me");
+  assert.ok(venv.includes("/Users/me/venv/bin/yt-dlp"), "venv 的 yt-dlp 与解释器同目录");
+  assert.ok(venv.includes("/Users/me/venv/bin/bin/yt-dlp"));
+  // 没路径的裸名字不推目录；Windows 由 pythonCandidates 展开，不猜固定盘符
+  eq(f("python3", true, ""), []);
+  eq(f("", true, ""), []);
+  eq(f("", false, ""), ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp"]);
 });
 
 it("classifyFailure：登录/抓不到/转录/模型四类认得出来，剩下的返回 null", () => {
@@ -2115,4 +2618,30 @@ it("pythonVersionOk：本地转录只认 3.11 及以上（3.10 不该显示绿�
   eq(ok(""), false);
   eq(ok("abc"), false);
   eq(ok(null), false);
+});
+
+it("transcriptSearchParts：元字符转义 / 忽略大小写 / 无命中返回 null（PR #13）", () => {
+  const f = has("transcriptSearchParts");
+  eq(f("a(b)c", "(b)"), ["a", "(b)", "c"]);
+  eq(f("A a", "a"), ["", "A", " ", "a", ""]);
+  eq(f("C++ 和 a.b", "++"), ["C", "++", " 和 a.b"]);
+  eq(f("a.b", "."), ["a", ".", "b"]);
+  eq(f("hello", "zzz"), null);
+  eq(f("hello", ""), null);
+  eq(f("hello", "  "), null);
+  eq(f("", "x"), null);
+});
+
+it("transcriptRowAt：按起始秒找最后一条 start<=sec（PR #13 跟随）", () => {
+  const f = has("transcriptRowAt");
+  const rows = ["0", "5", "12", "30"];
+  eq(f(rows, -1), -1);
+  eq(f(rows, 0), 0);
+  eq(f(rows, 4.9), 0);
+  eq(f(rows, 5), 1);
+  eq(f(rows, 29), 2);
+  eq(f(rows, 30), 3);
+  eq(f(rows, 999), 3);
+  eq(f([], 5), -1);
+  eq(f(null, 5), -1);
 });

@@ -392,6 +392,60 @@ function favCountLabel(count, total) {
 }
 
 /**
+ * 逐字稿搜索：按命中把一段文字切开（偶数下标原文、奇数下标命中，供包 <mark>）；
+ * 查询为空或无命中返回 null。正则元字符会转义，忽略大小写。
+ */
+function transcriptSearchParts(text, query) {
+  const q = String(query || "").trim();
+  if (!q) return null;
+  const parts = String(text || "").split(new RegExp("(" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi"));
+  return parts.length > 1 ? parts : null;
+}
+
+/**
+ * 逐字稿跟随：行按起始秒升序，返回「最后一条 start <= sec」的下标；所有行都在 sec 之后就 -1。
+ */
+/**
+ * 由 Python 解释器路径推出 yt-dlp 可能装在哪（pip 的 console script）：
+ *   Windows：<解释器目录>\yt-dlp.exe、<目录>\Scripts\yt-dlp.exe、<目录>\..\Scripts\yt-dlp.exe
+ *   macOS/Linux：<目录>/yt-dlp（venv 的 bin/）、<目录>/bin/yt-dlp、../bin/yt-dlp，
+ *   再补 Homebrew（/opt/homebrew/bin、/usr/local/bin）与 ~/.local/bin（pip --user 的落点）
+ */
+function ytDlpPythonCandidates(pyPath, win, home) {
+  const p = String(pyPath || "");
+  const sep = win ? "\\" : "/";
+  const exe = win ? "yt-dlp.exe" : "yt-dlp";
+  const sub = win ? "Scripts" : "bin";
+  const out = [];
+  if (/[\\/]/.test(p)) {
+    const dir = p.replace(/[\\/][^\\/]*$/, "");
+    if (dir) {
+      out.push(dir + sep + exe);
+      out.push(dir + sep + sub + sep + exe);
+      out.push(dir + sep + ".." + sep + sub + sep + exe);
+    }
+  }
+  if (!win) {
+    out.push("/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp");
+    const h = String(home || "").replace(/[\\/]+$/, "");
+    if (h) out.push(h + "/.local/bin/yt-dlp");
+  }
+  return [...new Set(out)];
+}
+
+function transcriptRowAt(starts, sec) {
+  const arr = starts || [];
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (Number(arr[mid]) <= sec) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+/**
  * 从 asr_bridge 的输出里挑出「用户能看懂的那一句」。
  * 原始 lastAsrError 会把整段 stderr 塞进来（CUDA DLL 路径、$ GET 命令行、[asr] 日志），
  * 800 多字里真正的错误只有最后一行——比如「Fresh cookies ... are needed」。

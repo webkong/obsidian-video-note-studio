@@ -36,6 +36,8 @@ const DEFAULT_SETTINGS = {
   playerMouse: {},      // 播放器鼠标快捷键（动作 id → "click" | "dblclick"；空对象 = 用默认手势）
   playerHoldSeek: true, // 长按方向键快退 / 倍速快进（松开恢复）
   playerHoldRate: "2",  // 长按时的倍数：1.5 / 2 / 3 / 4（在当前倍速上相乘，最高 8x）
+  transcriptOpen: false, // 逐字稿侧栏是否展开（记忆上次选择）
+  transcriptWidth: 35,   // 逐字稿侧栏宽度（百分比，24–60）
   playProgress: {},     // 每个视频的上次位置 { key: { t, d, at } }，只留最近 300 条
   pdfPackUrl: "https://github.com/FlowerSea111222/obsidian-video-note-studio/releases/latest/download/pdfjs.pack",  // PDF 引擎包地址；留空则用插件目录里的 pdfjs.pack，再退回 npm 镜像
   fallbackModel: "",    // 主模型失败（限流/超时/额度）时自动换这个
@@ -121,12 +123,23 @@ const DEFAULT_SETTINGS = {
   favAutoSync: false,
   favEveryMin: 0,
   favLastSync: 0,
+  // 1.9.22：知识库二期 / 批量队列 / 目录监听
+  kbIncludeAll: false,   // 知识库是否把普通 Markdown 笔记也纳入索引（默认只视频笔记 + 逐字稿）
+  kbSemantic: false,     // 知识库语义检索（/embeddings 向量 + BM25 混合）
+  kbEmbedModel: "",      // 向量模型；留空 = 当前笔记模型
+  queueDelaySec: 2,      // 跨收藏夹统一队列每条之间的等待秒数（0–60）
+  watchFolder: "",       // 目录监听：本机视频/音频文件夹（绝对路径）
+  watchEnabled: false,   // 目录监听：启动时自动开着
 };
 
 const PICK_PLAY_SRC = `((v)=>{const o=[];const p=(u)=>{if(typeof u==="string"&&u.indexOf("http")===0&&u.indexOf("douyin-pc-web/")<0&&u.indexOf("/uuu_")<0&&o.indexOf(u)<0)o.push(u)};((v.play_addr_h264||{}).url_list||[]).forEach(p);((v.play_addr||{}).url_list||[]).forEach(p);((v.download_addr||{}).url_list||[]).forEach(p);(v.bit_rate||[]).slice().sort((a,b)=>Number(b.bit_rate||0)-Number(a.bit_rate||0)).forEach((br)=>((br.play_addr||{}).url_list||[]).forEach(p));return o[0]||""})`;
 
 const HABIT_LABELS = {
   "open-player": "打开播放器",
+  "open-workbench": "打开工作台",
+  "queue-open": "批量队列",
+  "watch-scan": "目录监听扫描",
+  "watch-toggle": "目录监听开关",
   "import-link": "贴链接生成笔记",
   "import-clipboard": "从剪贴板生成笔记",
   "add-timestamp": "打时间戳",
@@ -154,6 +167,9 @@ const HABIT_LABELS = {
   "video-index": "生成视频索引",
   "export-anki": "导出 Anki 卡片",
   "ask-video": "就视频向模型提问",
+  "kb-open": "知识库搜索与问答",
+  "kb-rebuild": "重建知识库索引",
+  "build-concepts": "生成概念词条",
   "visual-note": "读画面文字（本地 OCR，不花 token）",
   "subtitle-note": "字幕转写生成笔记",
   "open-failures": "失败清单",

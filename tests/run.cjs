@@ -215,7 +215,7 @@ let runProcessImpl = async () => "ok";
 const runProcessLog = [];
 const requestUrlTimeout = (o) => Promise.resolve(requestUrlImpl(o));
 const swallow = () => {};
-const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestUrlTimeout", "swallow", "require", "nodeFs", "nodePath", "nodeOs", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
+const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestUrlTimeout", "swallow", "require", "nodeFs", "nodePath", "nodeOs", `${sliceFn("ytDlpPythonCandidates")}\nclass T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
   VOICE_MODEL_HINT,
   (o) => requestUrlImpl(o),
   (...a) => { runProcessLog.push(a); return runProcessImpl(...a); },
@@ -315,12 +315,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   ok("[契约·结构] D16 依赖包含 faster-whisper / opencc / yt-dlp", /faster-whisper/.test(depArgs) && /opencc/.test(depArgs) && /yt-dlp/.test(depArgs), depArgs);
 
   const pyDir = path.join(tmpRoot, "pyhome");
-  fs.mkdirSync(path.join(pyDir, "Scripts"), { recursive: true });
-  fs.writeFileSync(path.join(pyDir, "python.exe"), "x");
-  fs.writeFileSync(path.join(pyDir, "Scripts", "yt-dlp.exe"), "x");
-  t.pythonCandidates = () => [path.join(pyDir, "python.exe")];
+  // 平台无关：Windows 是 Scripts\\yt-dlp.exe，macOS / Linux 是解释器旁边的 bin/yt-dlp（venv 布局）
+  const ytSub = process.platform === "win32" ? "Scripts" : "bin";
+  const ytName = process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp";
+  const pyName = process.platform === "win32" ? "python.exe" : "python";
+  fs.mkdirSync(path.join(pyDir, ytSub), { recursive: true });
+  fs.writeFileSync(path.join(pyDir, pyName), "x");
+  fs.writeFileSync(path.join(pyDir, ytSub, ytName), "x");
+  t.pythonCandidates = () => [path.join(pyDir, pyName)];
   t.settings.ytDlpPath = "yt-dlp";
-  ok("[契约·结构] D17 yt-dlp 能从 Python Scripts 找到", t.ytDlpCmd() === path.normalize(path.join(pyDir, "Scripts", "yt-dlp.exe")), t.ytDlpCmd());
+  ok("[契约·结构] D17 yt-dlp 能从 Python 安装目录找到", t.ytDlpCmd() === path.normalize(path.join(pyDir, ytSub, ytName)), t.ytDlpCmd());
   const custom = path.join(tmpRoot, "my-ytdlp.exe");
   fs.writeFileSync(custom, "x");
   t.settings.ytDlpPath = custom;
@@ -1301,8 +1305,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   /* ---------------- R22 入口收敛：2 个侧栏图标 + 分组命令 + 全部功能面板 ---------------- */
   {
     const moreSrc = fs.readFileSync("src/modules/70-more.js", "utf8");
-    ok("[契约·结构] R22 侧栏只剩两个图标（我的收藏 / 播放器）",
-      (src.match(/this\.addRibbonIcon\(/g) || []).length === 2);
+    ok("[契约·结构] R22 侧栏只剩一个工作台图标（贴链接 / 收藏 / 知识库统一入口）",
+      (src.match(/this\.addRibbonIcon\(/g) || []).length === 1
+      && /addRibbonIcon\("layout-grid", "Video Note Studio 工作台", \(\) => this\.openWorkbench\(\)\)/.test(src)
+      && /cmd\("open-workbench", "常用 · 打开工作台/.test(src)
+      && /class VnsWorkbenchModal extends Modal/.test(srcAll));
     ok("[契约·结构] R22 命令按「常用 · / 高级 · / 兼容 ·」分组",
       (src.match(/常用 ·/g) || []).length >= 8
       && (src.match(/兼容 ·/g) || []).length >= 3
@@ -1494,6 +1501,157 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     (src.match(/重新生成/g) || []).length >= 2
     && /this\.generateOne\(item, again, \{ force: true \}\)/.test(src)
     && /this\.makeNote\(item, againBtn, true\)/.test(src));
+
+  /* ---------------- R46 逐字稿侧栏（PR #13）：搜索 / 跟随 / 全屏 / 跨行复制 ---------------- */
+  {
+    const css = fs.readFileSync(path.join(ROOT, "src/styles.css"), "utf8").replace(/\r\n/g, "\n");
+    // 逐字稿搜索/跟随的纯函数在 tests/behavior.cjs 真跑；这里顺带调一次导出，
+    // 其余守 DOM 接线和 CSS 这类跑不了的约束（整块合一条，省纯字符串断言预算）。
+    const { internals: I46 } = require("./harness.cjs").loadPlugin();
+    ok("[契约·结构] R46 逐字稿侧栏（PR #13）：开关/拖宽/搜索/跟随/跨行复制/全屏接线与窄窗宽度一致",
+      /createTranscriptPanel\(root\) \{/.test(src)
+      && /toggleTranscript\(open, persist = true\) \{/.test(src)
+      && /aria-valuemin": "24", "aria-valuemax": "60"/.test(src)
+      && /addEventListener\("copy", \(event\) => \{/.test(src)
+      && /setData\("text\/plain", lines\.join\("\\n"\)\)/.test(src)
+      && /intersectsNode\(span\)/.test(src) && /lines\.push\(part\.toString\(\)\)/.test(src)
+      && /event\.preventDefault\(\)/.test(src)
+      && /transcriptSearchParts\(text, query\)/.test(src)
+      && !/this\.transcriptSearch\.value = "";\n\s+this\.searchTranscript\(\);/.test(src)
+      && /if \(this\.transcriptSearch\) this\.transcriptSearch\.value = ""; \/\/ 换视频\/重载/.test(src)
+      && /this\.matches = \[\];\n\s+this\.matchCount\?\.setText\(""\);/.test(src)
+      && /transcriptRowAt\(this\._tsStarts, sec\)/.test(src)
+      && /this\._tsHighlighted === row\) return;/.test(src)
+      && /row\?\.addClass\("is-current"\)/.test(src)
+      && /if \(e\.target\?\.closest\?\.\("\.vns-ts-row"\)\) return;\n\s+if \(\["ArrowUp", "ArrowDown"/.test(src)
+      && /margin-right: min\(100%, max\(280px, var\(--vns-side\)\)\);/.test(css)
+      && /\.vns-transcript \{\n\s+position: absolute; inset: 0 0 0 auto; width: min\(100%, max\(280px, var\(--vns-side\)\)\);/.test(css)
+      && !/@container \(max-width: 680px\) \{[\s\S]{0,300}?\.vns-transcript \{ width:/.test(css)
+      && /transcriptOpen: false,/.test(src) && /transcriptWidth: 35,/.test(src)
+      && /toggleFullscreen\(\) \{/.test(src) && /this\.contentEl/.test(src)
+      && /this\.stage\?\.ownerDocument\.fullscreenElement/.test(src)
+      && I46.transcriptRowAt(["0", "5", "12"], 5) === 1
+      && Array.isArray(I46.transcriptSearchParts("A a", "a")));
+  }
+
+  /* ---------------- R47 Windows/macOS 平台路径 + 逐字稿性能（1.9.20） ---------------- */
+  {
+    const { internals: I47 } = require("./harness.cjs").loadPlugin();
+    const ytWin = I47.ytDlpPythonCandidates("C:\\Users\\me\\Python312\\python.exe", true, "");
+    const ytMac = I47.ytDlpPythonCandidates("/opt/homebrew/bin/python3", false, "/Users/me");
+    const ytVenv = I47.ytDlpPythonCandidates("/Users/me/venv/bin/python3", false, "/Users/me/");
+    ok("[契约·结构] R47 平台路径：yt-dlp 按平台找 Scripts 或 bin/Homebrew；环境体检含 ffmpeg；逐字稿搜索防抖 + 跟随缓存",
+      ytWin.includes("C:\\Users\\me\\Python312\\yt-dlp.exe")
+      && ytWin.includes("C:\\Users\\me\\Python312\\Scripts\\yt-dlp.exe")
+      && ytMac.includes("/opt/homebrew/bin/yt-dlp")
+      && ytMac.includes("/Users/me/.local/bin/yt-dlp")
+      && ytVenv.includes("/Users/me/venv/bin/yt-dlp")
+      && /ytDlpPythonCandidates\(this\.asrVenv\(\)\.bin, win, home\)/.test(src)
+      && /\/Library\/Frameworks\/Python\.framework\/Versions\/Current\/bin\/python3/.test(srcAll)
+      && /for \(const dir of \["\/opt\/homebrew\/bin", "\/usr\/local\/bin"\]\) \{/.test(srcAll)
+      && /push\("ffmpeg", "ffmpeg（抽帧 \/ 转码）", ffOk, ffDetail/.test(src)
+      && /runProcess\("ffmpeg", \["-version"\], undefined, 10000\)/.test(src)
+      && /scheduleTranscriptSearch\(\) \{/.test(src)
+      && /this\._tsSearchTimer = setTimeout\(\(\) => \{/.test(src)
+      && /input\.oninput = \(\) => this\.scheduleTranscriptSearch\(\)/.test(src)
+      && /this\._tsStarts = rows2\.map\(\(r\) => String\(r\[0\]\)\)/.test(src)
+      && /this\._tsSpans = Array\.from\(list\.querySelectorAll\("\.vns-ts-text"\)\)/.test(src)
+      && /for \(const span of this\._tsSpans \|\| this\.transcriptList\?\.querySelectorAll/.test(src));
+  }
+  /* ---------------- R48 知识库：视频笔记 + 逐字稿检索与问答（1.9.21） ---------------- */
+  {
+    const kbCss = readFileSync("src/styles.css");
+    const moreSrc = readFileSync("src/modules/70-more.js");
+    ok("[契约·结构] R48 知识库接线：命令 / 面板 / 增量索引 / 问答 / 跳转 / 样式",
+      /cmd\("kb-open", "常用 · 知识库：搜索与问答"/.test(src)
+      && /cmd\("kb-rebuild", "高级 · 知识库：重建索引"/.test(src)
+      && /cmd: "kb-open"/.test(moreSrc)
+      && /cmd: "kb-rebuild"/.test(moreSrc)
+      && /class VnsKnowledgeModal extends Modal/.test(srcAll)
+      && /kbIsMediaNote\(fm\)/.test(src)
+      && /fm\.source \|\| fm\.douyin_id \|\| fm\.bvid \|\| fm\.platform/.test(src)
+      && /kbChunkMarkdown\(row\.text, \{ maxChars: KB_CHUNK_CHARS \}\)/.test(src)
+      && /kbChunkTranscript\(data\.transcript, \{ maxChars: KB_TRANSCRIPT_CHARS \}\)/.test(src)
+      && /kbIndexPath\(\) \{ return "\.vns\/kb-index\.json"; \}/.test(src)
+      && /if \(!force && prev && prev\.kind === "note" && prev\.sig === sig && \(prev\.media !== false\) === isMedia\) continue;/.test(src)
+      && /if \(!force && sig && prev && prev\.kind === "transcript" && prev\.sig === sig\)/.test(src)
+      && /if \(force \|\| changed \|\| removed \|\| !index\.built\)/.test(src)
+      && /content: SYSTEM_KB/.test(src)
+      && /const answer = await chat\(this\.settings, \[/.test(src)
+      && /tag: "知识库问答"/.test(src)
+      && /async kbAsk\(query, opts\) \{/.test(src)
+      && /if \(hit\.ts != null && hit\.url && \(jump \|\| !hit\.path\)\)/.test(src)
+      && /await view\.load\(hit\.url, Number\(hit\.ts\) \|\| 0\)/.test(src)
+      && /kbAppendToActiveNote\(/.test(srcAll)
+      && /\.vns-kb-modal \{ width: min\(900px, 92vw\)/.test(kbCss));
+    ok("[契约·结构] R48 提示词模板 system-kb.md 存在；检索纯函数在 src/lib/kb.js 并导出给行为测试",
+      fs.existsSync(path.join(ROOT, "prompts/system-kb.md"))
+      && fs.existsSync(path.join(ROOT, "src/lib/kb.js"))
+      && ["kbTokens", "kbChunkMarkdown", "kbChunkTranscript", "kbRankChunks", "kbSnippet", "kbFindMarks", "kbFlattenIndex", "kbIndexStats", "kbPlatformLabel", "kbShortPath", "kbFormatStamp"].every((n) => src.includes(n)));
+  }
+  /* ---------------- R49 1.9.22：工作台 / 知识库二期 / 批量队列 / 目录监听 / 概念词条 ---------------- */
+  {
+    const queueCss = readFileSync("src/styles.css");
+    const syncSrc = readFileSync("src/modules/60-settings-sync.js");
+    const more49 = readFileSync("src/modules/70-more.js");
+    ok("[契约·结构] R49 1.9.22 接线：唯一工作台图标 / 知识库二期（全库开关 + 向量混合）/ 批量队列（限速+续跑）/ 目录监听 / 概念词条",
+      (src.match(/this\.addRibbonIcon\(/g) || []).length === 1
+      && (srcAll.match(/class VnsQueueModal extends Modal \{/g) || []).length === 1
+      && /class VnsWorkbenchModal extends Modal/.test(srcAll)
+      && /class VnsQueueModal extends Modal/.test(srcAll)
+      && /vns-wb-link/.test(srcAll) && /openFavHub\(\)/.test(srcAll) && /openKb\(\)/.test(srcAll)
+      && /openQueue\(\)/.test(srcAll) && /buildConceptNotes\(\)/.test(srcAll)
+      && /cmd\("open-workbench", "常用 · 打开工作台/.test(src)
+      && /cmd: "open-workbench"/.test(more49)
+      && /\.vns-wb-modal \{ width: min\(640px, 92vw\)/.test(queueCss)
+      && /kbIncludeAll: false/.test(srcAll) && /kbSemantic: false/.test(srcAll) && /kbEmbedModel: ""/.test(srcAll)
+      && /const includeAll = !!this\.settings\.kbIncludeAll;/.test(src)
+      && /media: !!it\.isMedia/.test(src)
+      && /kbEmbedConfig\(\) \{/.test(src) && /\/embeddings/.test(src)
+      && /kbEnsureVectors\(chunks\) \{/.test(src) && /kbSemanticSearch\(query, chunks\) \{/.test(src)
+      && /kbVectorPath\(\) \{ return "\.vns\/kb-vectors\.json"; \}/.test(src)
+      && /kbHybridMerge\(results, sem\.results/.test(src)
+      && /semantic = \{ ok: false, error: msg \}/.test(src)
+      && /kbEnsureVectors/.test(srcAll) && /kbHybridMerge/.test(srcAll)
+      && /toggle\("note", "知识库：包含全部笔记/.test(syncSrc)
+      && /toggle\("note", "知识库：语义检索/.test(syncSrc)
+      && /cmd\("queue-open", "常用 · 批量队列/.test(src) && /cmd: "queue-open"/.test(more49)
+      && /queueStatePath\(\) \{ return "\.vns\/batch-queue\.json"; \}/.test(src)
+      && /collectQueueSources\(opts\) \{/.test(src)
+      && /async queueStart\(items, mode, opts\) \{/.test(src)
+      && /queuePause\(\) \{/.test(src) && /async queueResume\(opts\) \{/.test(src)
+      && /const delayMs = queueDelayMs\(this\.settings\.queueDelaySec\);/.test(src)
+      && /queueDelaySec: 2/.test(srcAll)
+      && /text\("note", "批量队列：每条间隔/.test(syncSrc)
+      && /queueNormalizeState\(/.test(src) && /queueStats\(/.test(src)
+      && /\.vns-q-modal \{ width: min\(760px, 94vw\)/.test(queueCss)
+      && /cmd\("watch-scan", "高级 · 目录监听：立即扫描一次"/.test(src)
+      && /cmd\("watch-toggle", "高级 · 目录监听：开始 \/ 停止"/.test(src)
+      && /cmd: "watch-scan"/.test(more49) && /cmd: "watch-toggle"/.test(more49)
+      && /watchStatePath\(\) \{ return "\.vns\/watch-state\.json"; \}/.test(src)
+      && /async watchScanOnce\(opts\) \{/.test(src)
+      && /const todo = watchPickNew\(entries, files, \{ minSize: 1024 \}\);/.test(src)
+      && /const link = \{ kind: "file", id: t\.path, url: t\.path, title: base, localPath: t\.path \};/.test(src)
+      && /noteSource: "本地转录", titleOverride: base, folder: folderRaw \|\| undefined, dedupe: true/.test(src)
+      && /if \(opts && opts\.titleOverride\) meta\.title = String\(opts\.titleOverride\);/.test(src)
+      && /toggle\("note", "目录监听：启动时自动开始", "watchEnabled"/.test(syncSrc)
+      && /"目录监听：文件夹（本机绝对路径）"/.test(syncSrc)
+      && /setTimeout\(\(\) => \{ try \{ this\.restartWatch\(\); \} catch \(e\) \{ \/\* ignore \*\/ \} \}, 3000\);/.test(src)
+      && /restartWatch\(\) \{/.test(src) && /this\._watchTimer = setInterval\(tick, 15000\);/.test(src)
+      && /cmd\("build-concepts", "高级 · 生成概念词条（知识图谱）"/.test(src)
+      && /cmd: "build-concepts"/.test(more49)
+      && /extractConcepts\(text\)/.test(src)
+      && /conceptNoteMarkdown\(g\.term, g\.entries\)/.test(src)
+      && /conceptIndexMarkdown\(indexRows, \{ notes: notesRead \}\)/.test(src)
+      && /const dir = "_meta\/概念";/.test(src)
+      && /_meta\/概念索引\.md/.test(src));
+    ok("[契约·结构] R49 新增纯函数（语义/概念/队列/监听）集中在 src/lib 并导出给行为测试",
+      ["src/lib/kb.js", "src/lib/concepts.js", "src/lib/queue.js", "src/lib/watch.js"].every((f) => fs.existsSync(path.join(ROOT, f)))
+      && ["kbCosine", "kbSemanticRank", "kbHybridMerge", "kbTextHash", "kbVecEncode", "kbVecDecode",
+          "extractConcepts", "conceptNoteMarkdown", "conceptIndexMarkdown",
+          "queueDelayMs", "queueKey", "queueNormalizeState", "queueStats", "queueResumable", "queueRetryable",
+          "watchMediaName", "watchFileSig", "watchPickNew", "VnsQueueModal"].every((n) => src.includes(n)));
+  }
   /* ---------------- 断言分类守卫 ---------------- */
   {
     const names = [...src.matchAll(/ok\("([^"]*)"/g)].map((m) => m[1]);
